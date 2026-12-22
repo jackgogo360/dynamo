@@ -42,6 +42,18 @@ _NON_DISPATCHABLE_STATUSES = frozenset(
 )
 
 
+def _ceil_replicas(required_rps: float, safe_rps_per_replica: float) -> int:
+    ratio = required_rps / safe_rps_per_replica
+    nearest = round(ratio)
+    if (
+        nearest >= 0
+        and ratio > nearest
+        and math.isclose(ratio, nearest, rel_tol=1e-12, abs_tol=1e-12)
+    ):
+        return nearest
+    return math.ceil(ratio)
+
+
 @dataclass(frozen=True)
 class BatchSchedulingDiagnostics:
     """Auditable intermediate values from one batch policy evaluation."""
@@ -313,9 +325,9 @@ def plan_batch_schedule(
         required_replica_floor = max(
             config.min_replicas,
             scale_from_zero_floor,
-            math.ceil(
-                (online_offered_rps + required_batch_rps)
-                / config.safe_rps_per_ready_replica
+            _ceil_replicas(
+                online_offered_rps + required_batch_rps,
+                config.safe_rps_per_ready_replica,
             ),
         )
         if required_replica_floor > config.max_replicas:
@@ -327,9 +339,9 @@ def plan_batch_schedule(
     if config.max_batch_admission_rps is not None:
         actionable_batch_rps = min(actionable_batch_rps, config.max_batch_admission_rps)
     if math.isfinite(actionable_batch_rps):
-        actionable_floor = math.ceil(
-            (online_offered_rps + actionable_batch_rps)
-            / config.safe_rps_per_ready_replica
+        actionable_floor = _ceil_replicas(
+            online_offered_rps + actionable_batch_rps,
+            config.safe_rps_per_ready_replica,
         )
         replica_floor = min(
             config.max_replicas,
@@ -361,9 +373,12 @@ def plan_batch_schedule(
     # while another scaling opinion simultaneously reduced the fleet to the
     # deadline-only floor.
     if candidate_drain_cap_rps > 0:
-        drain_sustaining_floor = math.ceil(
-            (online_offered_rps + candidate_drain_cap_rps)
-            / config.safe_rps_per_ready_replica
+        drain_sustaining_floor = min(
+            usable_replicas,
+            _ceil_replicas(
+                online_offered_rps + candidate_drain_cap_rps,
+                config.safe_rps_per_ready_replica,
+            ),
         )
         replica_floor = min(
             config.max_replicas,

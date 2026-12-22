@@ -937,6 +937,22 @@ def test_drain_is_clipped_when_replica_ceiling_cannot_sustain_headroom():
     assert plan.drain_limit.max_admission_rps == 0.0
 
 
+def test_fractional_headroom_does_not_trigger_spurious_scale_up():
+    plan = _plan(
+        _tick_input(
+            ready_replicas=3,
+            expected_replicas=3,
+            online_offered_rps=1.0,
+            jobs=[_job("job-a", remaining_requests=100, deadline_offset_s=100.0)],
+        ),
+        _config(safe_rps_per_ready_replica=5.4),
+    )
+
+    assert plan.diagnostics.required_replica_floor == 1
+    assert plan.replica_floor == 3
+    assert plan.drain_limit.max_admission_rps == pytest.approx(15.2)
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
